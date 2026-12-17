@@ -53,3 +53,36 @@ describe("CreatePage review step", () => {
     expect(screen.getByLabelText("Description *")).toHaveValue("Ship a documented SDK.");
   });
 });
+
+describe("CreatePage proposal types and actions", () => {
+  // Issue #635: no action inputs that would be silently dropped.
+  it("marks the on-chain action as coming soon instead of collecting it", () => {
+    render(<CreatePage />);
+    expect(screen.getByText("Coming soon")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Contract Address")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Function Name")).not.toBeInTheDocument();
+  });
+
+  // Issue #637: the Signaling template selects the signaling type.
+  it("selects the signaling type from the Signaling template", () => {
+    render(<CreatePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Signaling" }));
+    expect(screen.getByRole("radio", { name: /^Signaling/ })).toBeChecked();
+  });
+
+  it("asks for co-sponsors only for co-sponsored proposals", () => {
+    render(<CreatePage />);
+    expect(screen.queryByLabelText("Co-sponsor addresses *")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /^Co-sponsored/ }));
+    expect(screen.getByLabelText("Co-sponsor addresses *")).toBeInTheDocument();
+  });
+
+  it("blocks review of a co-sponsored proposal without co-sponsors", () => {
+    render(<CreatePage />);
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "Grant" } });
+    fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Body" } });
+    fireEvent.click(screen.getByRole("radio", { name: /^Co-sponsored/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Review proposal" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Add at least one co-sponsor address.");
+  });
+});
