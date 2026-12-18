@@ -54,35 +54,38 @@ describe("CreatePage review step", () => {
   });
 });
 
-describe("CreatePage proposal types and actions", () => {
-  // Issue #635: no action inputs that would be silently dropped.
-  it("marks the on-chain action as coming soon instead of collecting it", () => {
+describe("CreatePage byte limits", () => {
+  // Issue #639: the contract limits are in UTF-8 bytes and are checked before signing.
+  it("shows live byte counters for the title and description", () => {
     render(<CreatePage />);
-    expect(screen.getByText("Coming soon")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Contract Address")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Function Name")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "é" } });
+    fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "abc" } });
+    expect(screen.getByText("2 / 200 bytes")).toBeInTheDocument();
+    expect(screen.getByText("3 / 10000 bytes")).toBeInTheDocument();
   });
 
-  // Issue #637: the Signaling template selects the signaling type.
-  it("selects the signaling type from the Signaling template", () => {
+  it("blocks review when the title is over 200 bytes", () => {
     render(<CreatePage />);
-    fireEvent.click(screen.getByRole("button", { name: "Signaling" }));
-    expect(screen.getByRole("radio", { name: /^Signaling/ })).toBeChecked();
-  });
-
-  it("asks for co-sponsors only for co-sponsored proposals", () => {
-    render(<CreatePage />);
-    expect(screen.queryByLabelText("Co-sponsor addresses *")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: /^Co-sponsored/ }));
-    expect(screen.getByLabelText("Co-sponsor addresses *")).toBeInTheDocument();
-  });
-
-  it("blocks review of a co-sponsored proposal without co-sponsors", () => {
-    render(<CreatePage />);
-    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "Grant" } });
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "🚀".repeat(51) } });
     fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Body" } });
-    fireEvent.click(screen.getByRole("radio", { name: /^Co-sponsored/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Review proposal" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Add at least one co-sponsor address.");
+    expect(screen.getByText("The title is over 200 bytes. Shorten it before reviewing.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Title *")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "Review proposal" })).toBeDisabled();
+  });
+
+  it("blocks review when the description is over 10,000 bytes", () => {
+    render(<CreatePage />);
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "Title" } });
+    fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "x".repeat(10_001) } });
+    expect(screen.getByText("10001 / 10000 bytes. The description is too long to submit.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review proposal" })).toBeDisabled();
+  });
+
+  it("blocks review when the title is whitespace only", () => {
+    render(<CreatePage />);
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "   " } });
+    fireEvent.change(screen.getByLabelText("Description *"), { target: { value: "Body" } });
+    expect(screen.getByText("The title cannot be blank.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review proposal" })).toBeDisabled();
   });
 });

@@ -11,15 +11,8 @@ import { getProposalTemplates, type ProposalTemplate } from "@/lib/proposal-temp
 import { useWallet } from "@/components/WalletProvider";
 import { getWalletAdapter } from "@/lib/wallets";
 import { createQuorumClient, USE_FIXTURE } from "@/lib/config";
-import {
-  buildProposalTransaction,
-  formatProposalSubmissionError,
-  parseCosponsors,
-  PROPOSAL_TYPES,
-  submitProposal,
-  submitSignedProposal,
-  type ProposalType,
-} from "@/lib/createProposal";
+import { formatProposalSubmissionError, submitProposal } from "@/lib/createProposal";
+import { PROPOSAL_LIMITS, utf8ByteLength, validateProposalText } from "@/lib/proposal-limits";
 
 const TEMPLATES = getProposalTemplates();
 const CATEGORIES = ["financial", "technical", "treasury", "governance", "security", "community", "protocol"].map(key => t("create.categories." + key));
@@ -225,7 +218,18 @@ export default function CreatePage() {
   };
 
   const inputClass = "w-full bg-[#0a0f18] border border-[#1a2535] rounded-lg px-3 py-2 text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-blue-600 transition-colors";
-  const isCosponsored = form.proposalType === "cosponsored";
+  const hasAction = form.actionDescription || form.contractAddress || form.functionName;
+  // Issue #639: the contract counts UTF-8 bytes, so the counters do too.
+  const titleBytes = utf8ByteLength(form.title);
+  const descriptionBytes = utf8ByteLength(form.description);
+  const textErrors = validateProposalText(form.title, form.description);
+  const titleTooLong = textErrors.includes("titleTooLong");
+  const descriptionTooLong = textErrors.includes("descriptionTooLong");
+  const titleEmpty = form.title.length > 0 && textErrors.includes("emptyTitle");
+  // An empty title is left to the input's `required` check; a blank one, or text
+  // over a limit, disables Review so the proposer never signs a doomed call.
+  const textBlocked = titleTooLong || descriptionTooLong || titleEmpty;
+  const counterClass = (over: boolean) => `mt-1.5 text-xs ${over ? "text-red-400" : "text-slate-500"}`;
 
   if (!isLoaded) {
     return <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 sm:py-12" />;
@@ -286,7 +290,7 @@ export default function CreatePage() {
         ? <button type="button" onClick={() => void handleSubmitCosigned()} disabled={!address || submitting || USE_FIXTURE || !cosignXdr || !cosignedXdr.trim()} className="flex-1 py-3 bg-blue-600 text-white rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-50">{submitting && cosignXdr ? t("create.submitting") : t("create.sign")}</button>
         : <button type="button" onClick={() => void handleSubmit()} disabled={!address || submitting || USE_FIXTURE} className="flex-1 py-3 bg-blue-600 text-white rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-50">{submitting ? t("create.submitting") : t("create.sign")}</button>}</div>
       <p className="text-xs text-slate-500 text-center">{t("create.fee")}</p>
-    </section> : <form onSubmit={event => { event.preventDefault(); if (validateCosponsors()) setStep("review"); }} className="flex flex-col gap-6">
+    </section> : <form onSubmit={event => { event.preventDefault(); if (validateContractAddress() && textErrors.length === 0) setStep("review"); }} className="flex flex-col gap-6">
       {!form.description && (
         <fieldset className="p-5 rounded-xl bg-[#0d1520] border border-[#1a2535] flex flex-col gap-3">
           <legend className="font-semibold text-white mb-1">{t("templates.label")}</legend>
@@ -307,7 +311,11 @@ export default function CreatePage() {
       )}
       <div className="p-5 rounded-xl bg-[#0d1520] border border-[#1a2535] flex flex-col gap-5">
         <h2 className="font-semibold text-white">{t("create.details")}</h2>
-        <div><label htmlFor="proposal-title" className="text-sm text-slate-400 mb-1.5 block">{t("create.titleLabel")}</label><input id="proposal-title" required value={form.title} onChange={set("title")} placeholder={t("create.titlePlaceholder")} className={inputClass} /></div>
+        <div><label htmlFor="proposal-title" className="text-sm text-slate-400 mb-1.5 block">{t("create.titleLabel")}</label><input id="proposal-title" required value={form.title} onChange={set("title")} placeholder={t("create.titlePlaceholder")} aria-invalid={titleTooLong || titleEmpty} aria-describedby="proposal-title-bytes" className={`${inputClass} ${titleTooLong || titleEmpty ? "border-red-600 focus:border-red-500" : ""}`} />
+          <p id="proposal-title-bytes" aria-live="polite" className={counterClass(titleTooLong || titleEmpty)}>
+            {titleEmpty ? t("create.titleEmpty") : titleTooLong ? t("create.titleTooLong", { max: String(PROPOSAL_LIMITS.titleMaxBytes) }) : t("create.byteCount", { count: String(titleBytes), max: String(PROPOSAL_LIMITS.titleMaxBytes) })}
+          </p>
+        </div>
         <div><label htmlFor="proposal-category" className="text-sm text-slate-400 mb-1.5 block">{t("create.category")}</label><select id="proposal-category" value={form.category} onChange={set("category")} className={inputClass}>{CATEGORIES.map(category => <option key={category}>{category}</option>)}</select></div>
         <div>
           <div className="flex items-center gap-2 mb-1.5">
@@ -330,7 +338,7 @@ export default function CreatePage() {
             </div>
           </div>
           {previewTab === "edit" ? (
-            <textarea id="proposal-description" required value={form.description} onChange={set("description")} rows={6} placeholder={t("create.descriptionPlaceholder")} className={`${inputClass} resize-none leading-relaxed`} />
+            <textarea id="proposal-description" required value={form.description} onChange={set("description")} rows={6} placeholder={t("create.descriptionPlaceholder")} aria-invalid={descriptionTooLong} aria-describedby="proposal-description-bytes" className={`${inputClass} resize-none leading-relaxed ${descriptionTooLong ? "border-red-600 focus:border-red-500" : ""}`} />
           ) : (
             <div className={`${inputClass} min-h-[152px] p-3 bg-[#080c10] overflow-y-auto rounded`}>
               {form.description ? (
@@ -340,30 +348,18 @@ export default function CreatePage() {
               )}
             </div>
           )}
+          <p id="proposal-description-bytes" aria-live="polite" className={counterClass(descriptionTooLong)}>
+            {descriptionTooLong ? t("create.descriptionTooLong", { count: String(descriptionBytes), max: String(PROPOSAL_LIMITS.descriptionMaxBytes) }) : t("create.byteCount", { count: String(descriptionBytes), max: String(PROPOSAL_LIMITS.descriptionMaxBytes) })}
+          </p>
         </div>
         <div><label htmlFor="proposal-duration" className="text-sm text-slate-400 mb-1.5 block">{t("create.duration")}</label><select id="proposal-duration" value={form.duration} onChange={set("duration")} className={inputClass}>{DURATIONS.map(duration => <option key={duration}>{duration}</option>)}</select></div>
       </div>
-      <fieldset className="p-5 rounded-xl bg-[#0d1520] border border-[#1a2535] flex flex-col gap-3">
-        <legend className="font-semibold text-white mb-1">{t("create.proposalType")}</legend>
-        {PROPOSAL_TYPES.map(type => (
-          <label key={type} className={`flex gap-3 p-3 rounded-lg border cursor-pointer ${form.proposalType === type ? "border-blue-700 bg-blue-950/20" : "border-[#1a2535]"}`}>
-            <input type="radio" name="proposal-type" value={type} checked={form.proposalType === type} onChange={set("proposalType")} className="mt-1" />
-            <span><span className="block text-sm font-medium text-slate-200">{t("create.types." + type)}</span><span className="block text-xs text-slate-500">{t("create.types." + type + "Help")}</span></span>
-          </label>
-        ))}
-        {isCosponsored && <div>
-          <label htmlFor="proposal-cosponsors" className="text-sm text-slate-400 mb-1.5 block">{t("create.cosponsors")}</label>
-          <textarea id="proposal-cosponsors" value={form.cosponsors} onChange={set("cosponsors")} onBlur={validateCosponsors} rows={3} placeholder={t("create.cosponsorsPlaceholder")} aria-invalid={!!cosponsorsError} aria-describedby={cosponsorsError ? "proposal-cosponsors-error" : "proposal-cosponsors-help"} className={`${inputClass} font-mono text-xs resize-none ${cosponsorsError ? "border-red-600 focus:border-red-500" : ""}`} />
-          <p id="proposal-cosponsors-help" className="mt-1.5 text-xs text-slate-500">{t("create.cosponsorsHelp")}</p>
-          {cosponsorsError && <p id="proposal-cosponsors-error" role="alert" className="mt-1.5 text-xs text-red-400">{cosponsorsError}</p>}
-        </div>}
-      </fieldset>
-      {/* #635: shown as coming soon until set_proposal_action can be called at creation. */}
-      <section aria-labelledby="action-heading" className="p-5 rounded-xl bg-[#0d1520] border border-dashed border-[#1a2535] flex flex-col gap-2 opacity-80">
-        <div className="flex items-center gap-2"><Plus size={16} className="text-slate-500" /><h2 id="action-heading" className="font-semibold text-slate-300">{t("create.action")}</h2><span className="text-xs px-2 py-0.5 rounded-full bg-[#162032] text-amber-300 border border-[#1e2d40]">{t("create.actionComingSoon")}</span></div>
-        <p className="text-xs text-slate-500">{t("create.actionComingSoonHelp")}</p>
-      </section>
-      <div className="flex flex-col gap-3"><button type="submit" className="w-full py-3 bg-blue-600 text-white rounded-lg font-semibold">{t("create.review")}</button><p className="text-xs text-slate-500 text-center">{t("create.reviewBefore")}</p></div>
+      <div className="p-5 rounded-xl bg-[#0d1520] border border-[#1a2535] flex flex-col gap-5">
+        <div className="flex items-center gap-2"><Plus size={16} className="text-blue-400" /><h2 className="font-semibold text-white">{t("create.action")}</h2><span className="text-xs text-slate-500">{t("common.optional")}</span></div>
+        <div><label htmlFor="action-description" className="text-sm text-slate-400 mb-1.5 block">{t("create.actionDescription")}</label><input id="action-description" value={form.actionDescription} onChange={set("actionDescription")} placeholder={t("create.actionPlaceholder")} className={inputClass} /></div>
+        <div className="grid grid-cols-2 gap-4"><div><label htmlFor="contract-address" className="text-sm text-slate-400 mb-1.5 block">{t("create.contract")}</label><input id="contract-address" value={form.contractAddress} onChange={set("contractAddress")} onBlur={validateContractAddress} placeholder="CC..." aria-invalid={!!contractAddressError} aria-describedby={contractAddressError ? "contract-address-error" : undefined} className={`${inputClass} font-mono text-xs ${contractAddressError ? "border-red-600 focus:border-red-500" : ""}`} />{contractAddressError && <p id="contract-address-error" role="alert" className="mt-1.5 text-xs text-red-400">{contractAddressError}</p>}</div><div><label htmlFor="function-name" className="text-sm text-slate-400 mb-1.5 block">{t("create.function")}</label><input id="function-name" value={form.functionName} onChange={set("functionName")} placeholder="set_param" className={`${inputClass} font-mono text-xs`} /></div></div>
+      </div>
+      <div className="flex flex-col gap-3"><button type="submit" disabled={textBlocked} className="w-full py-3 bg-blue-600 text-white rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-50">{t("create.review")}</button><p className="text-xs text-slate-500 text-center">{t("create.reviewBefore")}</p></div>
     </form>}
   </div>;
 }

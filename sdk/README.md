@@ -49,6 +49,10 @@ const { signedXdr } = await signWithFreighter(xdr, { networkPassphrase });
 Every failure is a `FreighterError` with a `code` — `NOT_INSTALLED`,
 `LOCKED`, `ACCESS_DENIED`, `SIGNING_REJECTED` or `WALLET_ERROR`.
 
+### Troubleshooting
+
+Common contract error codes (`Error(Contract, #N)`), wallet failures, and RPC issues are documented in the [Troubleshooting Guide](../docs/troubleshooting.md).
+
 ### Previewing fees before signing
 
 `estimateFees` re-simulates a built transaction and returns the fee it will pay
